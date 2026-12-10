@@ -122,10 +122,114 @@ STATUS_HELP = (
 )
 
 
+# Structured counterpart of STATUS_HELP, used to label glpi_itil_stats buckets.
+STATUS_LABELS: dict[str, dict[int, str]] = {
+    "Ticket": {
+        1: "New",
+        2: "Processing (assigned)",
+        3: "Processing (planned)",
+        4: "Pending",
+        5: "Solved",
+        6: "Closed",
+    },
+    "Problem": {
+        1: "New",
+        7: "Accepted",
+        2: "Processing (assigned)",
+        3: "Processing (planned)",
+        4: "Pending",
+        5: "Solved",
+        8: "Observed",
+        6: "Closed",
+    },
+    "Change": {
+        1: "New",
+        9: "Evaluation",
+        10: "Approval",
+        7: "Accepted",
+        4: "Pending",
+        11: "Testing",
+        12: "Qualification",
+        5: "Applied",
+        8: "Review",
+        6: "Closed",
+        13: "Cancelled",
+        14: "Refused",
+    },
+}
+PRIORITY_LABELS = {
+    1: "Very low",
+    2: "Low",
+    3: "Medium",
+    4: "High",
+    5: "Very high",
+    6: "Major",
+}
+LEVEL_LABELS = {1: "Very low", 2: "Low", 3: "Medium", 4: "High", 5: "Very high"}
+TICKET_TYPE_LABELS = {1: "Incident", 2: "Request"}
+
+# glpi_itil_stats dimensions with a small, fixed set of values: counted
+# without extra input. 'status' is handled separately, its labels depend on
+# the ITIL type.
+FIXED_GROUP_BY: dict[str, tuple[str, dict[int, str]]] = {
+    "priority": ("priority", PRIORITY_LABELS),
+    "urgency": ("urgency", LEVEL_LABELS),
+    "impact": ("impact", LEVEL_LABELS),
+    "ticket_type": ("type", TICKET_TYPE_LABELS),
+}
+# Dimensions needing a caller-supplied ID list: there is no fixed value set.
+ID_LIST_GROUP_BY = {"category": "category.id", "entity": "entity.id"}
+MAX_STATS_IDS = 20
+
+
 def _set(payload: dict[str, Any], key: str, value: Any) -> None:
     """Add ``key`` to a request body unless no value was given."""
     if value is not None:
         payload[key] = value
+
+
+def _scope_filter(
+    itil_type: str,
+    *,
+    text: str | None,
+    status: list[int] | None,
+    exclude_status: list[int] | None,
+    ticket_type: int | None,
+    priority: list[int] | None,
+    category_id: int | None,
+    entity_id: int | None,
+    opened_after: str | None,
+    opened_before: str | None,
+    filters: dict[str, Any] | None,
+    filter: str | None,
+) -> str | None:
+    """Build the RSQL filter glpi_search_itil and glpi_itil_stats share."""
+    clauses: dict[str, Any] = {}
+    if status:
+        clauses["status.id__in"] = status
+    if exclude_status:
+        clauses["status.id__out"] = exclude_status
+    if ticket_type is not None:
+        if itil_type != "Ticket":
+            raise ValueError("'ticket_type' applies to tickets only.")
+        clauses["type"] = ticket_type
+    if priority:
+        clauses["priority__in"] = priority
+    if category_id is not None:
+        clauses["category.id"] = category_id
+    if entity_id is not None:
+        clauses["entity.id"] = entity_id
+    if opened_after:
+        clauses["date__ge"] = opened_after
+    if opened_before:
+        clauses["date__le"] = opened_before
+    return combine(
+        [
+            query_filter(clauses, None),
+            any_of(("name", "content"), text),
+            query_filter(filters, filter),
+        ]
+    )
 
 
 def register_itil_tools(
@@ -210,31 +314,19 @@ def register_itil_tools(
         on - GLPI computes it per item; read it with glpi_list_itil_team.
         """
         try:
-            clauses: dict[str, Any] = {}
-            if status:
-                clauses["status.id__in"] = status
-            if exclude_status:
-                clauses["status.id__out"] = exclude_status
-            if ticket_type is not None:
-                if itil_type != "Ticket":
-                    raise ValueError("'ticket_type' applies to tickets only.")
-                clauses["type"] = ticket_type
-            if priority:
-                clauses["priority__in"] = priority
-            if category_id is not None:
-                clauses["category.id"] = category_id
-            if entity_id is not None:
-                clauses["entity.id"] = entity_id
-            if opened_after:
-                clauses["date__ge"] = opened_after
-            if opened_before:
-                clauses["date__le"] = opened_before
-            rsql = combine(
-                [
-                    query_filter(clauses, None),
-                    any_of(("name", "content"), text),
-                    query_filter(filters, filter),
-                ]
+            rsql = _scope_filter(
+                itil_type,
+                text=text,
+                status=status,
+                exclude_status=exclude_status,
+                ticket_type=ticket_type,
+                priority=priority,
+                category_id=category_id,
+                entity_id=entity_id,
+                opened_after=opened_after,
+                opened_before=opened_before,
+                filters=filters,
+                filter=filter,
             )
             return await search(
                 config,
@@ -248,6 +340,159 @@ def register_itil_tools(
             )
         except Exception as e:
             await fail(ctx, f"Error searching {itil_type.lower()}s", e)
+
+    @mcp.tool(
+        tags={"glpi", "itil", "tickets", READ_ONLY_TAG},
+        annotations=READ_ANNOTATIONS,
+    )
+    async def glpi_itil_stats(
+        ctx: Context,
+        group_by: Annotated[
+            Literal[
+                "status",
+                "priority",
+                "urgency",
+                "impact",
+                "ticket_type",
+                "category",
+                "entity",
+            ],
+            Field(description="Dimension to count by."),
+        ],
+        group_by_ids: Annotated[
+            list[Annotated[int, Field(ge=0)]] | None,
+            Field(
+                default=None,
+                max_length=MAX_STATS_IDS,
+                description="Required when group_by is 'category' or 'entity': "
+                "the IDs to break the count down by (0 is the root entity; "
+                "entities count their own items only, not child entities; "
+                "e.g. gathered with glpi_search_entities). Not allowed "
+                "otherwise.",
+            ),
+        ] = None,
+        itil_type: ItilTypeArg = "Ticket",
+        text: Annotated[
+            str | None,
+            Field(
+                default=None,
+                description="Words to find in the title or description "
+                "(case-insensitive).",
+            ),
+        ] = None,
+        status: Annotated[
+            list[int] | None, Field(default=None, description=STATUS_HELP)
+        ] = None,
+        exclude_status: Annotated[
+            list[int] | None,
+            Field(
+                default=None,
+                description="Status IDs to leave out, e.g. [5, 6] for tickets "
+                "that are neither solved nor closed.",
+            ),
+        ] = None,
+        ticket_type: Annotated[
+            Literal[1, 2] | None,
+            Field(default=None, description="Tickets only: 1 Incident, 2 Request."),
+        ] = None,
+        priority: Annotated[
+            list[int] | None,
+            Field(default=None, description="Priorities 1 (very low) to 6 (major)."),
+        ] = None,
+        category_id: OptionalIdArg = None,
+        entity_id: OptionalIdArg = None,
+        opened_after: Annotated[
+            str | None,
+            Field(
+                default=None,
+                description="Opened on or after this date/time, "
+                "e.g. '2026-01-31' or '2026-01-31 08:00:00'.",
+            ),
+        ] = None,
+        opened_before: Annotated[
+            str | None,
+            Field(default=None, description="Opened on or before this date/time."),
+        ] = None,
+        filters: FiltersArg = None,
+        filter: FilterArg = None,
+    ) -> dict:
+        """Count tickets, changes or problems grouped by one dimension.
+
+        group_by='status'/'priority'/'urgency'/'impact'/'ticket_type' needs no
+        extra argument (every possible value is counted). group_by='category'
+        or 'entity' needs group_by_ids: the specific IDs to break the count
+        down by, as there is no fixed set of categories or entities to
+        enumerate. 'entity' counts items directly in each given entity only,
+        not in its child entities. 'total' is the sum of the counts shown, so
+        for 'category' and 'entity' it only covers the given IDs: items without
+        a category, or in another one, are not in it. A 'count' is null when
+        GLPI sent no Content-Range for that bucket; such buckets are left out
+        of 'total', which is then a lower bound. Grouping by assigned
+        technician is not supported: GLPI cannot filter on the computed 'team'
+        property.
+
+        The other arguments scope the population first, exactly like
+        glpi_search_itil (e.g. only tickets opened this month, excluding
+        closed ones), before counting per bucket.
+        """
+        try:
+            base_filter = _scope_filter(
+                itil_type,
+                text=text,
+                status=status,
+                exclude_status=exclude_status,
+                ticket_type=ticket_type,
+                priority=priority,
+                category_id=category_id,
+                entity_id=entity_id,
+                opened_after=opened_after,
+                opened_before=opened_before,
+                filters=filters,
+                filter=filter,
+            )
+
+            if group_by_ids and group_by not in ID_LIST_GROUP_BY:
+                raise ValueError(
+                    "group_by_ids only applies to group_by='category' or 'entity'."
+                )
+
+            labels: dict[int, Any]
+            if group_by == "status":
+                field = "status.id"
+                labels = STATUS_LABELS[itil_type]
+            elif group_by in FIXED_GROUP_BY:
+                if group_by == "ticket_type" and itil_type != "Ticket":
+                    raise ValueError("group_by='ticket_type' applies to tickets only.")
+                field, labels = FIXED_GROUP_BY[group_by]
+            else:
+                if not group_by_ids:
+                    raise ValueError(
+                        f"group_by_ids is required when group_by={group_by!r}."
+                    )
+                field = ID_LIST_GROUP_BY[group_by]
+                # GLPI gives no friendly name here, so the ID is its own label.
+                labels = {i: i for i in group_by_ids}
+
+            counts: list[dict[str, Any]] = []
+            async with GlpiClient(config, transport=transport) as glpi:
+                for value, label in labels.items():
+                    rsql = combine([base_filter, query_filter({field: value}, None)])
+                    # One row is enough: only the Content-Range total is used.
+                    page = await glpi.collection(
+                        base(itil_type), filter=rsql, sort=None, start=0, limit=1
+                    )
+                    # None, not 0, when GLPI sent no Content-Range: "unknown"
+                    # must not read as "no items".
+                    counts.append({"value": value, "label": label, "count": page.total})
+
+            return {
+                "itil_type": itil_type,
+                "group_by": group_by,
+                "counts": counts,
+                "total": sum(c["count"] for c in counts if c["count"] is not None),
+            }
+        except Exception as e:
+            await fail(ctx, f"Error computing {itil_type.lower()} stats", e)
 
     @mcp.tool(
         tags={"glpi", "itil", "tickets", READ_ONLY_TAG},

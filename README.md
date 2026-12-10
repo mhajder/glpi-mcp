@@ -306,6 +306,7 @@ and `glpi_get_entity_tree` lists the entities available.
 All take `itil_type`: `Ticket` (default), `Change` or `Problem`.
 
 - `glpi_search_itil`: Search by status, type, priority, category, entity, dates, text or filter
+- `glpi_itil_stats`: Count items by status, priority, urgency, impact, ticket type, or by category/entity (give up to 20 `group_by_ids`); the other `glpi_search_itil` filters scope the count first. Grouping by technician is not offered, since GLPI cannot filter on the computed `team`. For category/entity, `total` only covers the given IDs, and an entity counts only its own items, not its child entities. A `count` is `null` (and left out of `total`) when GLPI reports no total for that bucket
 - `glpi_get_itil`: One item with its description and team
 - `glpi_get_itil_timeline`: Followups, tasks, solutions, approvals and documents
 - `glpi_create_itil` / `glpi_update_itil` / `glpi_delete_itil`: Create, update, delete

@@ -21,6 +21,7 @@ READ_TOOLS = {
     "glpi_get_item",
     "glpi_graphql_query",
     "glpi_search_itil",
+    "glpi_itil_stats",
     "glpi_get_itil",
     "glpi_get_itil_timeline",
     "glpi_list_itil_team",
@@ -229,6 +230,124 @@ async def test_search_itil_ticket_type_only_for_tickets(config, client_for, glpi
         with pytest.raises(ToolError, match="tickets only"):
             await client.call_tool(
                 "glpi_search_itil", {"itil_type": "Change", "ticket_type": 1}
+            )
+    assert glpi.api_requests() == []
+
+
+async def test_itil_stats_counts_each_status(config, client_for, glpi):
+    # One request per ticket status, answered in order (1 to 6).
+    for total in (12, 34, 0, 5, 7, 20):
+        glpi.get(
+            "Assistance/Ticket",
+            payload=[{"id": 1}] if total else [],
+            headers={"Content-Range": f"0-0/{total}"},
+        )
+    async with client_for(config) as client:
+        result = await client.call_tool(
+            "glpi_itil_stats", {"group_by": "status", "opened_after": "2026-01-01"}
+        )
+    assert result.data == {
+        "itil_type": "Ticket",
+        "group_by": "status",
+        "counts": [
+            {"value": 1, "label": "New", "count": 12},
+            {"value": 2, "label": "Processing (assigned)", "count": 34},
+            {"value": 3, "label": "Processing (planned)", "count": 0},
+            {"value": 4, "label": "Pending", "count": 5},
+            {"value": 5, "label": "Solved", "count": 7},
+            {"value": 6, "label": "Closed", "count": 20},
+        ],
+        "total": 78,
+    }
+    requests = glpi.sent("GET", "Assistance/Ticket")
+    assert [r.param("filter") for r in requests] == [
+        f"date=ge=2026-01-01;status.id=={n}" for n in range(1, 7)
+    ]
+    assert {r.param("limit") for r in requests} == {"1"}
+
+
+async def test_itil_stats_counts_the_given_categories(config, client_for, glpi):
+    glpi.get("Assistance/Ticket", payload=[], headers={"Content-Range": "0-0/3"})
+    glpi.get("Assistance/Ticket", payload=[], headers={"Content-Range": "0-0/9"})
+    async with client_for(config) as client:
+        result = await client.call_tool(
+            "glpi_itil_stats",
+            {"group_by": "category", "group_by_ids": [4, 7], "exclude_status": [6]},
+        )
+    assert result.data["counts"] == [
+        {"value": 4, "label": 4, "count": 3},
+        {"value": 7, "label": 7, "count": 9},
+    ]
+    assert result.data["total"] == 12
+    requests = glpi.sent("GET", "Assistance/Ticket")
+    assert [r.param("filter") for r in requests] == [
+        "status.id=out=(6);category.id==4",
+        "status.id=out=(6);category.id==7",
+    ]
+
+
+async def test_itil_stats_reports_a_missing_total_as_null(config, client_for, glpi):
+    glpi.get("Assistance/Ticket", payload=[], headers={"Content-Range": "0-0/3"})
+    glpi.get("Assistance/Ticket", payload=[{"id": 1}])  # no Content-Range
+    async with client_for(config) as client:
+        result = await client.call_tool(
+            "glpi_itil_stats", {"group_by": "category", "group_by_ids": [4, 7]}
+        )
+    assert result.data["counts"] == [
+        {"value": 4, "label": 4, "count": 3},
+        {"value": 7, "label": 7, "count": None},
+    ]
+    assert result.data["total"] == 3
+
+
+async def test_itil_stats_group_by_ids_only_for_category_and_entity(
+    config, client_for, glpi
+):
+    async with client_for(config) as client:
+        with pytest.raises(ToolError, match="group_by_ids only applies"):
+            await client.call_tool(
+                "glpi_itil_stats", {"group_by": "status", "group_by_ids": [1]}
+            )
+    assert glpi.api_requests() == []
+
+
+async def test_itil_stats_accepts_the_root_entity(config, client_for, glpi):
+    glpi.get("Assistance/Ticket", payload=[], headers={"Content-Range": "0-0/4"})
+    async with client_for(config) as client:
+        result = await client.call_tool(
+            "glpi_itil_stats", {"group_by": "entity", "group_by_ids": [0]}
+        )
+    assert result.data["counts"] == [{"value": 0, "label": 0, "count": 4}]
+    [request] = glpi.sent("GET", "Assistance/Ticket")
+    assert request.param("filter") == "entity.id==0"
+
+
+async def test_itil_stats_uses_the_status_values_of_the_itil_type(
+    config, client_for, glpi
+):
+    glpi.get("Assistance/Change", payload=[], headers={"Content-Range": "0-0/1"})
+    async with client_for(config) as client:
+        result = await client.call_tool(
+            "glpi_itil_stats", {"group_by": "status", "itil_type": "Change"}
+        )
+    assert len(result.data["counts"]) == 12
+    assert result.data["counts"][-1] == {"value": 14, "label": "Refused", "count": 1}
+    assert result.data["total"] == 12
+
+
+async def test_itil_stats_needs_ids_for_category_and_entity(config, client_for, glpi):
+    async with client_for(config) as client:
+        for group_by in ("category", "entity"):
+            with pytest.raises(ToolError, match="group_by_ids is required"):
+                await client.call_tool("glpi_itil_stats", {"group_by": group_by})
+    assert glpi.api_requests() == []
+
+
+async def test_itil_stats_ticket_type_only_for_tickets(config, client_for, glpi):
+    async with client_for(config) as client:
+        with pytest.raises(ToolError, match="tickets only"):
+            await client.call_tool(
+                "glpi_itil_stats", {"group_by": "ticket_type", "itil_type": "Change"}
             )
     assert glpi.api_requests() == []
 
@@ -925,6 +1044,12 @@ ERROR_CALLS = [
         {"itil_type": "Problem"},
         "GET Assistance/Problem",
         "Error searching problems",
+    ),
+    (
+        "glpi_itil_stats",
+        {"group_by": "status"},
+        "GET Assistance/Ticket",
+        "Error computing ticket stats",
     ),
     (
         "glpi_get_itil",
