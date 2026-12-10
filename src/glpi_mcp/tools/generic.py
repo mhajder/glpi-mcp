@@ -2,6 +2,7 @@
 Generic tools that work for every High-Level API endpoint.
 """
 
+import re
 from typing import Annotated
 from typing import Any
 
@@ -31,6 +32,30 @@ from glpi_mcp.tools.common import query_filter
 from glpi_mcp.tools.common import search
 from glpi_mcp.tools.common import write
 from glpi_mcp.tools.errors import fail
+
+# GraphQL string literals and comments, matched in one left-to-right pass so a
+# '#' inside a string or a quote inside a comment is read the way GraphQL reads
+# it. Where this tokenizer and GraphQL could disagree (escaped quotes in a block
+# string), it ends the string early, which exposes more text to the check below
+# and errs on the side of refusing.
+_GRAPHQL_STRINGS_AND_COMMENTS = re.compile(
+    r'"""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"|#[^\n\r]*'
+)
+# A write operation keyword as a whole GraphQL name, anywhere outside strings
+# and comments. Matching anywhere rather than only at an operation position
+# also catches documents that separate operations with commas, which GraphQL
+# ignores ('{ a },mutation { b }').
+_GRAPHQL_WRITE_KEYWORD = re.compile(
+    r"(?<![_0-9A-Za-z])(mutation|subscription)(?![_0-9A-Za-z])"
+)
+
+
+def graphql_write_operation(query: str) -> str | None:
+    """Return the write keyword ('mutation'/'subscription') a GraphQL document uses, if any."""
+    code = _GRAPHQL_STRINGS_AND_COMMENTS.sub(" ", query)
+    match = _GRAPHQL_WRITE_KEYWORD.search(code)
+    return match.group(1) if match else None
+
 
 HTTP_METHODS = ("get", "post", "patch", "put", "delete")
 # Longest endpoint description kept in glpi_list_endpoints.
@@ -321,10 +346,18 @@ def register_generic_tools(
     ) -> Any:
         """Run a read-only GraphQL query, to fetch nested data in one call.
 
+        Mutations and subscriptions are refused before anything is sent.
+
         Needs the 'graphql' OAuth scope (add it to GLPI_SCOPES and allow it on
         the OAuth client).
         """
         try:
+            # The tool is tagged read-only and stays registered in READ_ONLY_MODE,
+            # so it must not pass a write through, whatever GLPI itself accepts.
+            if keyword := graphql_write_operation(query):
+                raise ValueError(
+                    f"Only GraphQL queries are allowed; this document contains a {keyword}."
+                )
             async with GlpiClient(config, transport=transport) as glpi:
                 return await glpi.post("GraphQL", json={"query": query}, read_only=True)
         except Exception as e:

@@ -966,6 +966,40 @@ async def test_graphql_query(config, client_for, glpi):
     assert glpi.sent("POST", "GraphQL")[0].body == {"query": "{ Ticket { id } }"}
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        'mutation { addTicket(name: "x") { id } }',
+        'mutation AddTicket { addTicket(name: "x") { id } }',
+        "subscription { ticketChanged { id } }",
+        "{ Ticket { id } },mutation { addTicket { id } }",
+        "query A { Ticket { id } } mutation B { addTicket { id } }",
+        "# comment\nmutation { addTicket { id } }",
+        '"""doc"""mutation { addTicket { id } }',
+    ],
+)
+async def test_graphql_refuses_write_operations(config, client_for, glpi, query):
+    async with client_for(config) as client:
+        with pytest.raises(ToolError, match="Only GraphQL queries are allowed"):
+            await client.call_tool("glpi_graphql_query", {"query": query})
+    assert glpi.sent("POST", "GraphQL") == []
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        '{ Ticket(filter: "name==mutation") { id } }',
+        "{ Ticket { id } } # not a mutation",
+        '{ Ticket(filter: """subscription""") { id } }',
+        "{ Ticket { mutations_count } }",
+    ],
+)
+def test_graphql_write_check_ignores_strings_comments_and_longer_names(query):
+    from glpi_mcp.tools.generic import graphql_write_operation
+
+    assert graphql_write_operation(query) is None
+
+
 def test_plain_text_fields_keep_angle_brackets():
     from glpi_mcp.tools.common import html_to_text
 
