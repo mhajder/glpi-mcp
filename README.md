@@ -18,7 +18,7 @@
 
 <!-- mcp-name: io.github.mhajder/glpi-mcp -->
 
-GLPI MCP Server is a Python-based Model Context Protocol (MCP) server for the [GLPI](https://glpi-project.org/) IT service management platform. It talks to GLPI's **High-Level API** (`/api.php`, OAuth2) and gives AI assistants and automation tools access to tickets, changes and problems (with their timeline and team), assets, users, groups, entities, the knowledge base and documents, plus generic tools that reach every endpoint GLPI exposes. It supports read and write operations, with read-only and dry-run modes, per-user GLPI access and OAuth login for remote MCP clients.
+GLPI MCP Server is a Python-based Model Context Protocol (MCP) server for the [GLPI](https://glpi-project.org/) IT service management platform. It talks to GLPI's **High-Level API** (`/api.php`, OAuth2) and gives AI assistants and automation tools access to tickets, changes and problems (with their timeline and team), projects and project tasks, assets, users, groups, entities, the knowledge base and documents, plus generic tools that reach every endpoint GLPI exposes. It supports read and write operations, with read-only and dry-run modes, per-user GLPI access and OAuth login for remote MCP clients.
 
 ## ✨ Features
 
@@ -316,6 +316,21 @@ All take `itil_type`: `Ticket` (default), `Change` or `Problem`.
 - `glpi_list_itil_team`: Requesters, assignees and observers
 - `glpi_add_itil_team_member` / `glpi_remove_itil_team_member`: Assign or remove users, groups and suppliers
 
+### Projects
+
+Projects and project tasks (the Gantt module) with their separate teams. A team member is a `User`, `Group`, `Supplier` or `Contact`; project teams have no roles.
+
+- `glpi_search_projects`: Search by status, type, manager, parent project, entity, text or filter
+- `glpi_get_project`: One project with its description, tasks and team
+- `glpi_create_project` / `glpi_update_project` / `glpi_delete_project`: Create, update, delete
+- `glpi_list_project_team`: Members of a project
+- `glpi_add_project_team_member` / `glpi_remove_project_team_member`: Add or remove a member
+- `glpi_search_project_tasks`: Search by project, parent task, status, type, milestone, entity, text or filter
+- `glpi_get_project_task`: One task with its description and team
+- `glpi_create_project_task` / `glpi_update_project_task` / `glpi_delete_project_task`: Create, update, delete
+- `glpi_list_project_task_team`: Members of a task's own team
+- `glpi_add_project_task_team_member` / `glpi_remove_project_task_team_member`: Add or remove a member
+
 ### Assets
 
 - `glpi_list_asset_types`: Asset types of this GLPI, including custom assets
@@ -514,7 +529,7 @@ You can disable specific categories of tools by setting disabled tags:
 DISABLED_TAGS=assets,knowledgebase,graphql
 ```
 
-Tags: `session`, `generic`, `graphql`, `itil`, `tickets`, `assets`,
+Tags: `session`, `generic`, `graphql`, `itil`, `tickets`, `projects`, `assets`,
 `administration`, `users`, `groups`, `entities`, `profiles`, `knowledgebase`,
 `documents`, `write`, `read-only`.
 

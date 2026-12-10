@@ -23,6 +23,12 @@ READ_TOOLS = {
     "glpi_get_itil",
     "glpi_get_itil_timeline",
     "glpi_list_itil_team",
+    "glpi_search_projects",
+    "glpi_get_project",
+    "glpi_list_project_team",
+    "glpi_search_project_tasks",
+    "glpi_get_project_task",
+    "glpi_list_project_task_team",
     "glpi_list_asset_types",
     "glpi_search_assets",
     "glpi_get_asset",
@@ -53,6 +59,16 @@ WRITE_TOOLS = {
     "glpi_request_itil_validation",
     "glpi_add_itil_team_member",
     "glpi_remove_itil_team_member",
+    "glpi_create_project",
+    "glpi_update_project",
+    "glpi_delete_project",
+    "glpi_add_project_team_member",
+    "glpi_remove_project_team_member",
+    "glpi_create_project_task",
+    "glpi_update_project_task",
+    "glpi_delete_project_task",
+    "glpi_add_project_task_team_member",
+    "glpi_remove_project_task_team_member",
     "glpi_create_asset",
     "glpi_update_asset",
     "glpi_delete_asset",
@@ -674,6 +690,102 @@ ERROR_CALLS = [
         "DELETE Assistance/Ticket/3/TeamMember",
         "Error removing a team member from Ticket 3",
     ),
+    (
+        "glpi_search_projects",
+        {},
+        "GET Project",
+        "Error searching projects",
+    ),
+    (
+        "glpi_get_project",
+        {"project_id": 3},
+        "GET Project/3",
+        "Error getting project 3",
+    ),
+    (
+        "glpi_create_project",
+        {"name": "p"},
+        "POST Project",
+        "Error creating project",
+    ),
+    (
+        "glpi_update_project",
+        {"project_id": 3, "changes": {"name": "p"}},
+        "PATCH Project/3",
+        "Error updating project 3",
+    ),
+    (
+        "glpi_delete_project",
+        {"project_id": 3},
+        "DELETE Project/3",
+        "Error deleting project 3",
+    ),
+    (
+        "glpi_list_project_team",
+        {"project_id": 3},
+        "GET Project/3/TeamMember",
+        "Error listing the team of project 3",
+    ),
+    (
+        "glpi_add_project_team_member",
+        {"project_id": 3, "member_type": "User", "member_id": 2},
+        "POST Project/3/TeamMember",
+        "Error adding a team member to project 3",
+    ),
+    (
+        "glpi_remove_project_team_member",
+        {"project_id": 3, "member_type": "User", "member_id": 2},
+        "GET Project/3/TeamMember",
+        "Error removing a team member from project 3",
+    ),
+    (
+        "glpi_search_project_tasks",
+        {},
+        "GET Project/Task",
+        "Error searching project tasks",
+    ),
+    (
+        "glpi_get_project_task",
+        {"project_task_id": 4},
+        "GET Project/Task/4",
+        "Error getting project task 4",
+    ),
+    (
+        "glpi_create_project_task",
+        {"project_id": 3, "name": "t"},
+        "POST Project/Task",
+        "Error creating project task",
+    ),
+    (
+        "glpi_update_project_task",
+        {"project_task_id": 4, "changes": {"name": "t"}},
+        "PATCH Project/Task/4",
+        "Error updating project task 4",
+    ),
+    (
+        "glpi_delete_project_task",
+        {"project_task_id": 4},
+        "DELETE Project/Task/4",
+        "Error deleting project task 4",
+    ),
+    (
+        "glpi_list_project_task_team",
+        {"project_task_id": 4},
+        "GET Project/Task/4/TeamMember",
+        "Error listing the team of project task 4",
+    ),
+    (
+        "glpi_add_project_task_team_member",
+        {"project_task_id": 4, "member_type": "User", "member_id": 2},
+        "POST Project/Task/4/TeamMember",
+        "Error adding a team member to project task 4",
+    ),
+    (
+        "glpi_remove_project_task_team_member",
+        {"project_task_id": 4, "member_type": "User", "member_id": 2},
+        "GET Project/Task/4/TeamMember",
+        "Error removing a team member from project task 4",
+    ),
     ("glpi_list_asset_types", {}, "GET doc.json", "Error listing asset types"),
     ("glpi_search_assets", {}, "GET Assets/Global", "Error searching assets"),
     (
@@ -1219,6 +1331,249 @@ async def test_list_itil_team(config, client_for, glpi, role, path):
         result = await client.call_tool("glpi_list_itil_team", args)
     assert result.data == {"team": members}
     assert len(glpi.sent("GET", path)) == 1
+
+
+# ------------------------------------------------------------ projects
+
+
+async def test_search_projects_builds_the_filter(config, client_for, glpi):
+    glpi.get(
+        "Project",
+        payload=[{"id": 1, "name": "Rollout", "content": "<p>long</p>", "code": "R"}],
+        headers={"Content-Range": "0-0/1"},
+    )
+    async with client_for(config) as client:
+        result = await client.call_tool(
+            "glpi_search_projects",
+            {
+                "text": "rollout",
+                "status_id": 2,
+                "type_id": 3,
+                "manager_id": 7,
+                "parent_project_id": 9,
+                "entity_id": 0,
+                "filters": {"priority": 4},
+            },
+        )
+    [request] = glpi.sent("GET", "Project")
+    assert request.param("filter") == (
+        "status.id==2;type.id==3;user.id==7;parent.id==9;entity.id==0;"
+        "(name=ilike=*rollout*,content=ilike=*rollout*);priority==4"
+    )
+    assert request.param("sort") == "date_mod:desc"
+    # The summary leaves the HTML description out.
+    assert result.data["results"] == [{"id": 1, "name": "Rollout", "code": "R"}]
+    assert result.data["total"] == 1
+
+
+async def test_get_project_converts_html(config, client_for, glpi):
+    glpi.get("Project/3", payload={"id": 3, "content": "<p>Plan <b>it</b></p>"})
+    async with client_for(config) as client:
+        text = await client.call_tool("glpi_get_project", {"project_id": 3})
+        raw = await client.call_tool(
+            "glpi_get_project", {"project_id": 3, "raw_html": True}
+        )
+    assert text.data["content"] == "Plan it"
+    assert raw.data["content"] == "<p>Plan <b>it</b></p>"
+
+
+async def test_create_project(config, client_for, glpi):
+    glpi.post("Project", status=201, payload={"id": 5, "href": "/Project/5"})
+    async with client_for(config) as client:
+        result = await client.call_tool(
+            "glpi_create_project",
+            {
+                "name": "Rollout",
+                "code": "R-1",
+                "status_id": 2,
+                "type_id": 3,
+                "priority": 4,
+                "percent_done": 10,
+                "manager_id": 7,
+                "manager_group_id": 8,
+                "parent_project_id": 1,
+                "entity_id": 0,
+                "plan_start_date": "2026-01-01T00:00:00Z",
+                "plan_end_date": "2026-02-01T00:00:00Z",
+                "content": "Go",
+                "extra": {"show_on_global_gantt": True},
+            },
+        )
+    assert result.data["id"] == 5
+    assert result.data["created"] is True
+    [request] = glpi.sent("POST", "Project")
+    assert request.body == {
+        "show_on_global_gantt": True,
+        "name": "Rollout",
+        "code": "R-1",
+        "status": 2,
+        "type": 3,
+        "priority": 4,
+        "percent_done": 10,
+        "user": 7,
+        "group": 8,
+        "parent": 1,
+        "entity": 0,
+        "plan_start_date": "2026-01-01T00:00:00Z",
+        "plan_end_date": "2026-02-01T00:00:00Z",
+        "content": "Go",
+    }
+
+
+async def test_update_and_delete_project(config, client_for, glpi):
+    glpi.patch("Project/5", payload={"id": 5, "percent_done": 50})
+    glpi.delete("Project/5", status=204)
+    async with client_for(config) as client:
+        updated = await client.call_tool(
+            "glpi_update_project", {"project_id": 5, "changes": {"percent_done": 50}}
+        )
+        deleted = await client.call_tool(
+            "glpi_delete_project", {"project_id": 5, "force": True}
+        )
+        with pytest.raises(ToolError, match="at least one property"):
+            await client.call_tool(
+                "glpi_update_project", {"project_id": 5, "changes": {}}
+            )
+    assert updated.data["percent_done"] == 50
+    assert glpi.sent("PATCH", "Project/5")[0].body == {"percent_done": 50}
+    assert glpi.sent("DELETE", "Project/5")[0].param("force") == "true"
+    assert deleted.data["purged"] is True
+
+
+async def test_search_project_tasks_builds_the_filter(config, client_for, glpi):
+    glpi.get(
+        "Project/Task",
+        payload=[{"id": 2, "name": "Build", "content": "x", "is_milestone": True}],
+        headers={"Content-Range": "0-0/1"},
+    )
+    async with client_for(config) as client:
+        result = await client.call_tool(
+            "glpi_search_project_tasks",
+            {
+                "project_id": 5,
+                "parent_task_id": 1,
+                "status_id": 2,
+                "type_id": 3,
+                "is_milestone": True,
+                "text": "build",
+            },
+        )
+    [request] = glpi.sent("GET", "Project/Task")
+    assert request.param("filter") == (
+        "project.id==5;parent_task.id==1;status.id==2;type.id==3;is_milestone==1;"
+        "(name=ilike=*build*,content=ilike=*build*)"
+    )
+    assert result.data["results"] == [{"id": 2, "name": "Build", "is_milestone": True}]
+
+
+async def test_get_project_task(config, client_for, glpi):
+    glpi.get("Project/Task/2", payload={"id": 2, "content": "<p>Do it</p>"})
+    async with client_for(config) as client:
+        result = await client.call_tool("glpi_get_project_task", {"project_task_id": 2})
+    assert result.data["content"] == "Do it"
+
+
+async def test_create_project_task(config, client_for, glpi):
+    glpi.post("Project/Task", status=201, payload={"id": 6, "href": "/Project/Task/6"})
+    async with client_for(config) as client:
+        result = await client.call_tool(
+            "glpi_create_project_task",
+            {
+                "project_id": 5,
+                "name": "Build",
+                "parent_task_id": 2,
+                "status_id": 2,
+                "type_id": 3,
+                "percent_done": 20,
+                "auto_percent_done": False,
+                "auto_status": True,
+                "is_milestone": True,
+                "plan_start_date": "2026-01-05T00:00:00Z",
+                "plan_end_date": "2026-01-09T00:00:00Z",
+                "content": "Do it",
+                "extra": {"is_recursive": True},
+            },
+        )
+    assert result.data["id"] == 6
+    [request] = glpi.sent("POST", "Project/Task")
+    assert request.body == {
+        "is_recursive": True,
+        "name": "Build",
+        "project": 5,
+        "parent_task": 2,
+        "status": 2,
+        "type": 3,
+        "percent_done": 20,
+        "auto_percent_done": False,
+        "auto_status": True,
+        "is_milestone": True,
+        "plan_start_date": "2026-01-05T00:00:00Z",
+        "plan_end_date": "2026-01-09T00:00:00Z",
+        "content": "Do it",
+    }
+
+
+async def test_update_and_delete_project_task(config, client_for, glpi):
+    glpi.patch("Project/Task/6", payload={"id": 6, "is_milestone": True})
+    glpi.delete("Project/Task/6", status=204)
+    async with client_for(config) as client:
+        await client.call_tool(
+            "glpi_update_project_task",
+            {"project_task_id": 6, "changes": {"is_milestone": True}},
+        )
+        deleted = await client.call_tool(
+            "glpi_delete_project_task", {"project_task_id": 6}
+        )
+        with pytest.raises(ToolError, match="at least one property"):
+            await client.call_tool(
+                "glpi_update_project_task", {"project_task_id": 6, "changes": {}}
+            )
+    assert glpi.sent("PATCH", "Project/Task/6")[0].body == {"is_milestone": True}
+    assert glpi.sent("DELETE", "Project/Task/6")[0].param("force") is None
+    assert deleted.data["purged"] is False
+
+
+@pytest.mark.parametrize(
+    ("kind", "key", "base"),
+    [
+        ("project", "project_id", "Project/3/TeamMember"),
+        ("project_task", "project_task_id", "Project/Task/4/TeamMember"),
+    ],
+)
+async def test_project_team_member_list_add_and_remove(
+    config, client_for, glpi, kind, key, base
+):
+    team = [
+        {"id": 11, "itemtype": "User", "items_id": 2},
+        {"id": 12, "itemtype": "Group", "items_id": 2},
+    ]
+    glpi.get(base, payload=team)
+    glpi.post(base, status=201, payload={"id": 13, "href": "/"})
+    glpi.delete(f"{base}/12", status=204)
+    args = {key: 3 if kind == "project" else 4}
+    member = {"member_type": "Group", "member_id": 2}
+    async with client_for(config) as client:
+        listed = await client.call_tool(f"glpi_list_{kind}_team", args)
+        added = await client.call_tool(f"glpi_add_{kind}_team_member", args | member)
+        removed = await client.call_tool(
+            f"glpi_remove_{kind}_team_member", args | member
+        )
+        with pytest.raises(ToolError, match="Contact 2 is not in this team"):
+            await client.call_tool(
+                f"glpi_remove_{kind}_team_member",
+                args | {"member_type": "Contact", "member_id": 2},
+            )
+    assert listed.data == {"team": team}
+    assert added.data["id"] == 13
+    assert glpi.sent("POST", base)[0].body == {"itemtype": "Group", "items_id": 2}
+    # GLPI deletes the team row by its own ID, found by listing the team.
+    assert len(glpi.sent("DELETE", f"{base}/12")) == 1
+    assert removed.data == {
+        "removed": True,
+        "member_type": "Group",
+        "member_id": 2,
+        "team_member_id": 12,
+    }
 
 
 # ------------------------------------------------------------ knowledge base
