@@ -176,7 +176,87 @@ async def test_dry_run_sends_nothing(
     assert all(r.method == "GET" for r in glpi.requests)
 
 
+# Bulk tools answer with one preview per item instead of a single request.
+BULK_WRITE_CALLS = [
+    (
+        "glpi_bulk_update_itil",
+        {"item_ids": [1, 2], "changes": {"status": 6}},
+        "bulk_update_ticket",
+        [
+            {
+                "item_id": i,
+                "method": "PATCH",
+                "endpoint": f"Assistance/Ticket/{i}",
+                "payload": {"status": 6},
+            }
+            for i in (1, 2)
+        ],
+    ),
+    (
+        "glpi_bulk_add_itil_followup",
+        {"item_ids": [1, 2], "content": "c", "itil_type": "Problem"},
+        "bulk_add_followup_problem",
+        [
+            {
+                "item_id": i,
+                "method": "POST",
+                "endpoint": f"Assistance/Problem/{i}/Timeline/Followup",
+                "payload": {"content": "c", "is_private": False},
+            }
+            for i in (1, 2)
+        ],
+    ),
+    (
+        "glpi_bulk_delete_itil",
+        {"item_ids": [1, 2], "force": True},
+        "bulk_delete_ticket",
+        [
+            {
+                "item_id": i,
+                "method": "DELETE",
+                "endpoint": f"Assistance/Ticket/{i}",
+                "params": {"force": "true"},
+            }
+            for i in (1, 2)
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "action", "results"),
+    BULK_WRITE_CALLS,
+    ids=[c[0] for c in BULK_WRITE_CALLS],
+)
+async def test_bulk_dry_run_previews_every_item_and_sends_nothing(
+    config, client_for, glpi, tool, args, action, results
+):
+    dry = config.model_copy(update={"dry_run_mode": True})
+    async with client_for(dry) as client:
+        result = await client.call_tool(tool, args)
+    assert result.data["dry_run"] is True
+    assert result.data["action"] == action
+    assert result.data["results"] == results
+    assert result.data["summary"] == {"requested": 2}
+    # No connection at all, not even the token grant.
+    assert glpi.requests == []
+
+
+async def test_bulk_dry_run_deduplicates_item_ids(config, client_for, glpi):
+    dry = config.model_copy(update={"dry_run_mode": True})
+    async with client_for(dry) as client:
+        result = await client.call_tool(
+            "glpi_bulk_add_itil_followup",
+            {"item_ids": [5, 5, 6], "content": "c", "request_type_id": 3},
+        )
+    data = result.data
+    assert [r["item_id"] for r in data["results"]] == [5, 6]
+    assert all(r["payload"]["request_type"] == 3 for r in data["results"])
+    assert data["summary"] == {"requested": 2, "duplicates_removed": 1}
+    assert glpi.requests == []
+
+
 def test_every_write_tool_is_covered():
     from tests.test_tools import WRITE_TOOLS
 
-    assert {c[0] for c in WRITE_CALLS} == WRITE_TOOLS
+    assert {c[0] for c in WRITE_CALLS} | {c[0] for c in BULK_WRITE_CALLS} == WRITE_TOOLS
