@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.0](https://github.com/mhajder/glpi-mcp/compare/v0.2.0...v0.3.0) (2026-12-10)
+
+
+### 🚀 Features
+
+* **itil:** add bulk update/followup/delete tools ([#36](https://github.com/mhajder/glpi-mcp/issues/36)) ([d9a651b](https://github.com/mhajder/glpi-mcp/commit/d9a651bcd2bcb8c73f648341c3f1d615734312a9))
+* **itil:** add glpi_itil_stats reporting tool ([#37](https://github.com/mhajder/glpi-mcp/issues/37)) ([b135bf0](https://github.com/mhajder/glpi-mcp/commit/b135bf0b34a8fd412b80b294af7d836d0fc56fa9))
+* **knowledgebase:** add glpi_delete_kb_article tool ([#32](https://github.com/mhajder/glpi-mcp/issues/32)) ([a6b5add](https://github.com/mhajder/glpi-mcp/commit/a6b5add16f69d5c05dec11e8121a9505ffcdfbb8))
+* **projects:** add GLPI Projects module tools ([#38](https://github.com/mhajder/glpi-mcp/issues/38)) ([57c018b](https://github.com/mhajder/glpi-mcp/commit/57c018be98f8662684ce9bd44b6f488f1e076e88))
+
+
+### 📦 Build
+
+* **deps:** bump astral-sh/uv ([#28](https://github.com/mhajder/glpi-mcp/issues/28)) ([1a5310a](https://github.com/mhajder/glpi-mcp/commit/1a5310aa56a6c03d8bce73d540194653ab59f22b))
+* **deps:** bump the uv-dependencies group across 1 directory with 3 updates ([#34](https://github.com/mhajder/glpi-mcp/issues/34)) ([f47461c](https://github.com/mhajder/glpi-mcp/commit/f47461cbd5b9473568d77e51acef3ac4c2140426))
+
 ## [0.2.0](https://github.com/mhajder/glpi-mcp/compare/v0.1.1...v0.2.0) (2026-11-28)
 
 
