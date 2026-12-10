@@ -9,6 +9,7 @@ see them.
 import importlib
 import importlib.metadata
 import logging
+import re
 import sys
 from unittest.mock import MagicMock
 
@@ -245,11 +246,48 @@ def test_invalid_configuration_is_logged_and_raised(load_server, caplog, env, me
 def test_instructions_describe_the_safety_mode(load_server, env, expected, absent):
     instructions = load_server(register_tools=False, **env).mcp.instructions
 
-    assert instructions.startswith("This MCP server exposes tools for the GLPI")
+    assert "This MCP server connects to the GLPI" in instructions
     if expected:
         assert expected in instructions
     for word in absent:
         assert word not in instructions
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"READ_ONLY_MODE": "true"},
+        {"READ_ONLY_MODE": "true", "DRY_RUN_MODE": "true"},
+        {"DISABLED_TAGS": "assets,knowledgebase,graphql"},
+        {"DISABLED_TAGS": "write"},
+        {"DISABLED_TAGS": "generic, itil"},
+    ],
+)
+async def test_instructions_name_no_withheld_tool(load_server, env):
+    """A model offers a change it cannot make when the instructions name its tool."""
+    every_tool = await tool_names(load_server())
+    server = load_server(**env)
+    withheld = every_tool - await tool_names(server)
+    words = set(re.findall(r"\w+", server.mcp.instructions))
+
+    assert withheld
+    assert not withheld & words
+
+
+def test_read_only_instructions_state_the_limit_as_fact(load_server):
+    instructions = load_server(
+        register_tools=False, READ_ONLY_MODE="true"
+    ).mcp.instructions
+
+    assert "whatever the user confirms" in " ".join((instructions).split())
+    assert "## Writes" not in instructions
+
+
+def test_writable_instructions_guide_writes(load_server):
+    instructions = load_server(register_tools=False).mcp.instructions
+
+    assert "## Writes" in instructions
+    assert "glpi_create_item" in instructions
 
 
 # ------------------------------------------------------------ authentication

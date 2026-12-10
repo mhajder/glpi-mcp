@@ -28,6 +28,7 @@ from glpi_mcp.glpi_client import get_glpi_config_from_env
 from glpi_mcp.glpi_client import get_transport_config_from_env
 from glpi_mcp.sentry_init import init_sentry
 from glpi_mcp.tools import register_tools
+from glpi_mcp.tools.common import READ_ONLY_TAG
 from glpi_mcp.utils import HEALTH_PATH
 from glpi_mcp.utils import HTTP_TRANSPORTS
 from glpi_mcp.utils import TRANSPORT_ALIASES
@@ -76,27 +77,85 @@ except Exception as e:
     raise
 
 
+# The instructions deliberately name no tool that READ_ONLY_MODE or
+# DISABLED_TAGS can withhold. The client already sends the model the tools it
+# can call; a second, static list here contradicts that one whenever tools are
+# hidden, and a model trusts a list of tool names over a caveat in front of it:
+# it ends up offering a change the server never registered a tool for.
+
+_READ_ONLY_NOTICE = """\
+## This server is running in READ-ONLY mode
+It cannot change anything in GLPI, whatever the user confirms: no write tool is
+registered. Changes must be made by an operator outside this server."""
+
+_DRY_RUN_NOTICE = """\
+## The server is running in DRY-RUN mode
+Write tools only return the request they would send and never change GLPI.
+Tell the user that changes were simulated."""
+
+
+def _tool_visible(*tags: str) -> bool:
+    """Whether a tool with these tags survives READ_ONLY_MODE and DISABLED_TAGS."""
+    if GLPI_CONFIG.read_only_mode and READ_ONLY_TAG not in tags:
+        return False
+    return not GLPI_CONFIG.disabled_tags & set(tags)
+
+
 def build_instructions() -> str:
     """Describe the server to the model, including the active safety modes."""
-    parts = [
-        "This MCP server exposes tools for the GLPI IT service management API "
-        "(High-Level API). Dedicated tools cover tickets, changes and problems "
-        "(glpi_search_itil, glpi_get_itil_timeline, glpi_add_itil_followup...), "
-        "assets, users, groups, entities, the knowledge base and documents. "
-        "Generic tools (glpi_list_items, glpi_get_item, glpi_create_item...) work "
-        "for every endpoint; glpi_list_endpoints lists the paths and "
-        "glpi_describe_schema the properties to filter on or write. Resolve "
-        "users, groups and categories to numeric IDs before filtering or writing."
-    ]
+    sections = []
     if GLPI_CONFIG.read_only_mode:
-        parts.append("The server is in READ-ONLY mode: no write tools are available.")
+        sections.append(_READ_ONLY_NOTICE)
     elif GLPI_CONFIG.dry_run_mode:
-        parts.append(
-            "The server is in DRY-RUN mode: write tools only return the request "
-            "they would send and never change GLPI. Tell the user that changes "
-            "were simulated."
+        sections.append(_DRY_RUN_NOTICE)
+
+    sections.append(
+        "This MCP server connects to the GLPI IT service management API\n"
+        "(High-Level API). Its tools cover tickets, changes and problems,\n"
+        "projects, assets, users, groups, entities and profiles, the knowledge\n"
+        "base, documents, and generic access to every endpoint including GraphQL\n"
+        "queries. The server configuration decides which of them you can call:\n"
+        "your tool list is the authority, not this description."
+    )
+
+    reading = []
+    if _tool_visible("glpi", "itil", "tickets", READ_ONLY_TAG):
+        reading.append(
+            "Tickets, changes and problems have dedicated tools such as\n"
+            "glpi_search_itil and glpi_get_itil_timeline."
         )
-    return " ".join(parts)
+    if _tool_visible("glpi", "generic", READ_ONLY_TAG):
+        reading.append(
+            "Generic tools (glpi_list_items, glpi_get_item) read every endpoint;\n"
+            "glpi_list_endpoints lists the paths and glpi_describe_schema the\n"
+            "properties to filter on."
+        )
+    reading.append(
+        "Resolve users, groups and categories to numeric IDs before filtering."
+    )
+    sections.append("\n".join(reading))
+
+    if _tool_visible("glpi", "write"):
+        writing = [
+            "## Writes",
+            "Resolve users, groups and categories to numeric IDs before writing.",
+        ]
+        if _tool_visible("glpi", "itil", "tickets", "write"):
+            writing.append(
+                "glpi_add_itil_followup, glpi_add_itil_task and\n"
+                "glpi_add_itil_solution add to a ticket, change or problem."
+            )
+        if _tool_visible("glpi", "generic", "write"):
+            generic = (
+                "glpi_create_item, glpi_update_item and glpi_delete_item write\n"
+                "to any endpoint"
+            )
+            if _tool_visible("glpi", "generic", READ_ONLY_TAG):
+                generic += "; glpi_describe_schema lists the properties to write"
+            writing.append(generic + ".")
+        sections.append("\n".join(writing))
+
+    return "\n\n".join(sections)
 
 
 # Initialize FastMCP server
