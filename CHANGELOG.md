@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/mhajder/glpi-mcp/compare/v0.3.0...v0.3.1) (2026-12-11)
+
+
+### 🐛 Bug Fixes
+
+* **graphql:** refuse mutations and subscriptions in glpi_graphql_query ([8a0969f](https://github.com/mhajder/glpi-mcp/commit/8a0969fc89cdeba6561d158d552e6cc29bb59a13))
+* **server:** stop listing tools in the MCP instructions ([b3655dd](https://github.com/mhajder/glpi-mcp/commit/b3655dd71daa708600cba273976415aceb9e9b48))
+
 ## [0.3.0](https://github.com/mhajder/glpi-mcp/compare/v0.2.0...v0.3.0) (2026-12-10)
 
 
