@@ -2,6 +2,7 @@
 Tickets, changes and problems: search, read, write, timeline and team tools.
 """
 
+import asyncio
 from typing import Annotated
 from typing import Any
 from typing import Literal
@@ -180,6 +181,9 @@ FIXED_GROUP_BY: dict[str, tuple[str, dict[int, str]]] = {
 # Dimensions needing a caller-supplied ID list: there is no fixed value set.
 ID_LIST_GROUP_BY = {"category": "category.id", "entity": "entity.id"}
 MAX_STATS_IDS = 20
+# glpi_itil_stats bucket requests in flight at once: faster than one by one
+# on a slow GLPI, without flooding it with up to MAX_STATS_IDS requests.
+STATS_CONCURRENCY = 5
 
 
 def _set(payload: dict[str, Any], key: str, value: Any) -> None:
@@ -427,7 +431,9 @@ def register_itil_tools(
         for 'category' and 'entity' it only covers the given IDs: items without
         a category, or in another one, are not in it. A 'count' is null when
         GLPI sent no Content-Range for that bucket; such buckets are left out
-        of 'total', which is then a lower bound. Grouping by assigned
+        of 'total', which is then a lower bound. With group_by='status',
+        statuses that status/exclude_status already rule out are reported
+        with count 0 without querying GLPI. Grouping by assigned
         technician is not supported: GLPI cannot filter on the computed 'team'
         property.
 
@@ -473,23 +479,51 @@ def register_itil_tools(
                 # GLPI gives no friendly name here, so the ID is its own label.
                 labels = {i: i for i in group_by_ids}
 
-            counts: list[dict[str, Any]] = []
+            def scoped_out(value: int) -> bool:
+                """True for a status bucket the scope filters already empty."""
+                if group_by != "status":
+                    return False
+                return bool(
+                    (status and value not in status)
+                    or (exclude_status and value in exclude_status)
+                )
+
             async with GlpiClient(config, transport=transport) as glpi:
-                for value, label in labels.items():
+                slots = asyncio.Semaphore(STATS_CONCURRENCY)
+
+                async def count(value: int) -> int | None:
+                    if scoped_out(value):
+                        return 0
                     rsql = combine([base_filter, query_filter({field: value}, None)])
-                    # One row is enough: only the Content-Range total is used.
-                    page = await glpi.collection(
-                        base(itil_type), filter=rsql, sort=None, start=0, limit=1
-                    )
+                    async with slots:
+                        # One row is enough: only the Content-Range total is used.
+                        page = await glpi.collection(
+                            base(itil_type), filter=rsql, sort=None, start=0, limit=1
+                        )
                     # None, not 0, when GLPI sent no Content-Range: "unknown"
                     # must not read as "no items".
-                    counts.append({"value": value, "label": label, "count": page.total})
+                    return page.total
+
+                # A TaskGroup cancels the other buckets on the first error, so
+                # none outlives the client closing below.
+                try:
+                    async with asyncio.TaskGroup() as group:
+                        tasks = [group.create_task(count(v)) for v in labels]
+                except ExceptionGroup as errors:
+                    # Report one bucket's error, as the sequential loop did.
+                    raise errors.exceptions[0] from None
+                totals = [task.result() for task in tasks]
+
+            counts: list[dict[str, Any]] = [
+                {"value": value, "label": label, "count": total}
+                for (value, label), total in zip(labels.items(), totals, strict=True)
+            ]
 
             return {
                 "itil_type": itil_type,
                 "group_by": group_by,
                 "counts": counts,
-                "total": sum(c["count"] for c in counts if c["count"] is not None),
+                "total": sum(t for t in totals if t is not None),
             }
         except Exception as e:
             await fail(ctx, f"Error computing {itil_type.lower()} stats", e)

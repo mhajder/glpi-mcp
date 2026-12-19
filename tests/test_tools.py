@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 
@@ -7,6 +8,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from glpi_mcp.tools.common import html_to_text
+from glpi_mcp.tools.itil import STATS_CONCURRENCY
 from tests.conftest import API_VERSIONS_12
 from tests.conftest import FakeGlpi
 from tests.conftest import build_server
@@ -333,6 +335,112 @@ async def test_itil_stats_uses_the_status_values_of_the_itil_type(
     assert len(result.data["counts"]) == 12
     assert result.data["counts"][-1] == {"value": 14, "label": "Refused", "count": 1}
     assert result.data["total"] == 12
+
+
+class _SlowBuckets(httpx2.AsyncBaseTransport):
+    """Answer Assistance/Ticket after a pause, counting requests in flight.
+
+    Each bucket's total is ten times its category ID, so a wrong order in the
+    tool's output shows. Other requests (version list, token) go to ``glpi``.
+    """
+
+    def __init__(self, glpi: FakeGlpi) -> None:
+        self.glpi = glpi
+        self.in_flight = 0
+        self.peak = 0
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        if not request.url.path.endswith("/Assistance/Ticket"):
+            return await self.glpi.transport.handle_async_request(request)
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        try:
+            # Later buckets answer first, to prove output order is not
+            # completion order.
+            category = int(request.url.params["filter"].rsplit("==", 1)[1])
+            await asyncio.sleep(0.01 * (10 - category))
+        finally:
+            self.in_flight -= 1
+        return httpx2.Response(
+            200, json=[], headers={"Content-Range": f"0-0/{category * 10}"}
+        )
+
+
+async def test_itil_stats_counts_buckets_concurrently_in_order(config):
+    glpi = FakeGlpi()
+    transport = _SlowBuckets(glpi)
+    ids = [1, 2, 3, 4, 5, 6, 7, 8]
+    async with Client(build_server(config, transport)) as client:
+        result = await client.call_tool(
+            "glpi_itil_stats", {"group_by": "category", "group_by_ids": ids}
+        )
+    assert result.data["counts"] == [
+        {"value": i, "label": i, "count": i * 10} for i in ids
+    ]
+    assert result.data["total"] == sum(i * 10 for i in ids)
+    # Requests overlapped, but never more than the cap at once.
+    assert 1 < transport.peak == STATS_CONCURRENCY
+
+
+async def test_itil_stats_bucket_error_cancels_the_others(config):
+    class FailFirst(_SlowBuckets):
+        def __init__(self, glpi: FakeGlpi) -> None:
+            super().__init__(glpi)
+            self.answered = 0
+
+        async def handle_async_request(self, request):
+            if request.url.params.get("filter") == "category.id==1":
+                return httpx2.Response(400, json={"detail": "bad filter"})
+            response = await super().handle_async_request(request)
+            if request.url.path.endswith("/Assistance/Ticket"):
+                self.answered += 1
+            return response
+
+    transport = FailFirst(FakeGlpi())
+    async with Client(build_server(config, transport)) as client:
+        with pytest.raises(ToolError, match="Error computing ticket stats"):
+            await client.call_tool(
+                "glpi_itil_stats", {"group_by": "category", "group_by_ids": [1, 2, 3]}
+            )
+    # The slower buckets were cancelled, not left running after the error.
+    assert transport.in_flight == 0
+    assert transport.answered == 0
+
+
+async def test_itil_stats_skips_statuses_ruled_out_by_scope(config, client_for, glpi):
+    # Only statuses 2 and 4 survive status=[1, 2, 4] minus exclude_status=[1].
+    glpi.get("Assistance/Ticket", payload=[], headers={"Content-Range": "0-0/8"})
+    async with client_for(config) as client:
+        result = await client.call_tool(
+            "glpi_itil_stats",
+            {"group_by": "status", "status": [1, 2, 4], "exclude_status": [1]},
+        )
+    assert [(c["value"], c["count"]) for c in result.data["counts"]] == [
+        (1, 0),
+        (2, 8),
+        (3, 0),
+        (4, 8),
+        (5, 0),
+        (6, 0),
+    ]
+    assert result.data["total"] == 16
+    requests = glpi.sent("GET", "Assistance/Ticket")
+    assert sorted((r.param("filter") or "").rsplit("==", 1)[1] for r in requests) == [
+        "2",
+        "4",
+    ]
+
+
+async def test_itil_stats_queries_every_bucket_outside_status(config, client_for, glpi):
+    # Skipping only applies to group_by='status'; other dimensions still
+    # query every bucket.
+    glpi.get("Assistance/Ticket", payload=[], headers={"Content-Range": "0-0/1"})
+    async with client_for(config) as client:
+        result = await client.call_tool(
+            "glpi_itil_stats", {"group_by": "urgency", "exclude_status": [5, 6]}
+        )
+    assert [c["count"] for c in result.data["counts"]] == [1, 1, 1, 1, 1]
+    assert len(glpi.sent("GET", "Assistance/Ticket")) == 5
 
 
 async def test_itil_stats_needs_ids_for_category_and_entity(config, client_for, glpi):
