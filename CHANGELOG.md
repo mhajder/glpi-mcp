@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.3.1](https://github.com/mhajder/glpi-mcp/compare/v0.3.0...v0.3.1) (2026-12-20)
+
+
+### 🐛 Bug Fixes
+
+* **graphql:** refuse mutations and subscriptions in glpi_graphql_query ([8a0969f](https://github.com/mhajder/glpi-mcp/commit/8a0969fc89cdeba6561d158d552e6cc29bb59a13))
+* **server:** stop listing tools in the MCP instructions ([b3655dd](https://github.com/mhajder/glpi-mcp/commit/b3655dd71daa708600cba273976415aceb9e9b48))
+
+
+### ⚡ Performance
+
+* **itil:** count glpi_itil_stats buckets concurrently ([9de2a66](https://github.com/mhajder/glpi-mcp/commit/9de2a66ee254d11aab7b487fafe4b19163b4be13)), refs [#48](https://github.com/mhajder/glpi-mcp/issues/48)
+
+
+### 📦 Build
+
+* **deps:** bump the docker group across 1 directory with 2 updates ([#49](https://github.com/mhajder/glpi-mcp/issues/49)) ([aa0d7f7](https://github.com/mhajder/glpi-mcp/commit/aa0d7f7f85aa19dc441c382d5cfd9cf35db42d1c))
+* **deps:** update dependencies ([a150aee](https://github.com/mhajder/glpi-mcp/commit/a150aeeb376b9a55601397b6e358d1c1dab9786a))
+* require Python 3.12 or newer ([1d498f9](https://github.com/mhajder/glpi-mcp/commit/1d498f93af07779144f5bdaac492924d8e17053c))
+
 ## [0.3.0](https://github.com/mhajder/glpi-mcp/compare/v0.2.0...v0.3.0) (2026-12-10)
 
 
