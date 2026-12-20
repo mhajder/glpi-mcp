@@ -54,7 +54,7 @@ GLPI MCP Server is a Python-based Model Context Protocol (MCP) server for the [G
 
 ### Prerequisites
 
-- Python 3.11 to 3.15
+- Python 3.12 to 3.15
 - GLPI **11.0.6 or newer** (including 12.x). GLPI 10 and GLPI 11.0.0-11.0.5 are not
   supported: they lack High-Level API 2.3
 - The API enabled in **Setup > General > API** ("Enable API")
